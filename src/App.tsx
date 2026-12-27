@@ -16,7 +16,7 @@ import icon32 from './photos/app-icon-32.png';
 import icon192 from './photos/app-icon-192.png';
 import icon180 from './photos/app-icon-180.png';
 import { BackupCard } from './backup';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 
 
@@ -877,12 +877,37 @@ export function PriceListPage({ manage, embedded, issue }: { manage?: boolean; e
     );
 }
 
+// الجهاز اللي لسه على الكتالوج التجريبي: بنقول له بالنص إن ده مش شغله، ونوديه يسجّل دخول.
+// من غير السطر ده الشاشة كانت بتعرض ١٠٤٩ صنف مش أصنافه وكأنهم أصنافه، وأرقامهم صفر.
+function SeedOnlyCard({ signedIn, busy, note, onGo }: { signedIn: boolean; busy: boolean; note: string; onGo: () => void }) {
+    return (
+        <>
+            <div className="ds-bridge-warn" role="alert">
+                <b>الجهاز ده لسه مفيهوش شغلك</b>
+                <span>التطبيق فتح على الجهاز ده أول مرة، ومفيش عليه بيانات محفوظة. القايمة اللي كانت ظاهرة كتالوج تجريبي مش أصنافك، وبياناتك على السيرفر زي ما هي وماحصلش فيها أي تعديل.</span>
+            </div>
+            <SectionCard title="نزّل بياناتك على الجهاز ده" lead="سجّل دخول بنفس الإيميل والباسورد، والتطبيق هينزّل كل شغلك لوحده.">
+                <div className="ds-save-row">
+                    <FileButton onClick={onGo}>{signedIn ? 'افتح شاشة المزامنة' : 'سجّل دخول ونزّل بياناتي'}</FileButton>
+                </div>
+                {signedIn && <p className="ds-hint">{busy ? 'بينزّل بياناتك دلوقتي… استنى ثانية.' : note || 'الدخول شغال — بينزّل بياناتك.'}</p>}
+            </SectionCard>
+        </>
+    );
+}
+
 export function App() {
     const bridge = useBridgeOwner();
     const location = useLocation();
+    const navigate = useNavigate();
+    const [syncState, setSyncState] = React.useState(getStatus());
+    React.useEffect(() => subscribeSync(() => setSyncState({ ...getStatus() })), []);
     const screenPath = location.pathname.replace(/\/+$/, '') || '/';
     const homeScreen = screenPath === '/';
     const screenLabel = (NAV.find((item) => item.to === screenPath) || { label: 'الرئيسية' }).label;
+    // نسخة التطبيق المستقل بس: لو الجهاز لسه على الكتالوج التجريبي، الشاشات بتتقفل لحد ما ينزّل شغله
+    const standalone = typeof window !== 'undefined' && (window as unknown as { __standaloneApp?: boolean }).__standaloneApp === true;
+    const seedOnly = standalone && syncState.onSeed && screenPath !== '/sync';
     useEffect(() => {
         startSync();
         try { setAppIcons(document); } catch (error) { /* ignore */ }
@@ -913,6 +938,9 @@ export function App() {
             {homeScreen ? <TopNav /> : <ScreenBack label={screenLabel} />}
 
             <main className="ds-main">
+                {seedOnly ? (
+                    <SeedOnlyCard signedIn={syncState.signedIn} busy={syncState.busy} note={syncState.lastError} onGo={() => navigate('/sync')} />
+                ) : (
                 <React.Suspense fallback={null}>
                 <Routes>
                     <Route path="/" element={<Dashboard />} />
@@ -944,6 +972,7 @@ export function App() {
                     <Route path="/jard" element={<JardPage />} />
                 </Routes>
                 </React.Suspense>
+                )}
             </main>
 
         </FileCard>

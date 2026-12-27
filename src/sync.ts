@@ -33,10 +33,12 @@ export type SyncStatus = {
   lastRemoteMs: number;
   // المزامنة اشتغلت بحماية زيادة: صفوف من غير تاريخ مااتلمستش من نسخة السيرفر
   stampGuard: boolean;
+  // الجهاز لسه على الكتالوج التجريبي: مفيش عليه ولا صنف من شغله ولا كمية مسجّلة
+  onSeed: boolean;
 };
 
 const listeners = new Set<() => void>();
-let status: SyncStatus = { email: '', signedIn: false, busy: false, lastSync: '', lastError: '', online: true, pending: 0, retryIn: 0, needsSignIn: false, realtime: false, rtNote: '', lastRemoteMs: 0, stampGuard: false };
+let status: SyncStatus = { email: '', signedIn: false, busy: false, lastSync: '', lastError: '', online: true, pending: 0, retryIn: 0, needsSignIn: false, realtime: false, rtNote: '', lastRemoteMs: 0, stampGuard: false, onSeed: false };
 let current: { access_token: string; refresh_token: string; email: string; user_id: string; expires_at: number } | null = null;
 
 export function getStatus() {
@@ -514,6 +516,17 @@ export async function isUntouchedSeed() {
   return names.every((name) => collectionUntouched(name, sigs));
 }
 
+// نفس الكشف، بس بيتحفظ في حالة المزامنة عشان الشاشات تعرف تعرض «الجهاز مفيهوش شغلك»
+// بدل ما تعرض الكتالوج التجريبي كأنه أصنافه. لو الكشف نفسه فشل، بنسيبها مقفولة.
+export async function refreshSeedState() {
+  try {
+    const onSeed = await isUntouchedSeed();
+    if (status.onSeed !== onSeed) setStatus({ onSeed });
+  } catch (error) {
+    dbg(`كشف الكتالوج فشل: ${String(error).slice(0, 120)}`);
+  }
+}
+
 // السحب على دفعات: السيرفر بيرجّع 1000 صف كحد أقصى في الطلب الواحد، وكانت الصفوف
 // الزيادة (عندنا أكتر من 1000 صنف) بتضيع من غير ما حد ياخد باله — فالأجهزة تختلف.
 const PAGE_SIZE = 500;
@@ -574,6 +587,7 @@ export async function restoreFromServer() {
     const stampText = stampNow();
     setStatus({ busy: false, lastSync: stampText, lastError: '' });
     saveJSON(STATE_KEY, { lastSync: stampText });
+    void refreshSeedState();
     return { ok: true as const, replaced: total };
   } catch (error) {
     dbg(`استعادة فشلت: ${String(error).slice(0, 160)}`);
@@ -703,6 +717,7 @@ export async function syncNow() {
     setDirty(0);
     setStatus({ busy: false, lastSync: stampText, lastError: '', pending: 0, retryIn: 0 });
     saveJSON(STATE_KEY, { lastSync: stampText });
+    void refreshSeedState();
     return { ok: true as const, mode: 'sync' as const, pulled, pushed, skipped };
   } catch (error) {
     dbg(`مزامنة فشلت: ${String(error).slice(0, 160)}`);
@@ -733,6 +748,7 @@ export function startSync() {
   readSession();
   if (current) reconnectRealtime();
   setStatus({ online: typeof navigator === 'undefined' || navigator.onLine !== false, lastSync: String(loadJSON<Row>(STATE_KEY, {}).lastSync || ''), pending: readDirty() });
+  void refreshSeedState();
   // نسخة تلقائية من الجهاز مرة كل يوم، حتى من غير تسجيل دخول: دي نسخة محلية للطوارئ
   try {
     const meta = preSyncInfo();

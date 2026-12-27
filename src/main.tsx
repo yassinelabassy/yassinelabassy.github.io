@@ -6,6 +6,9 @@ import { initStore } from './store';
 import './sdk.css';
 import './style.css';
 
+// التطبيق المستقل (مش نسخة الملف): الشاشة اللي بتقول «الجهاز مفيهوش شغلك» بتظهر هنا بس
+(window as unknown as { __standaloneApp?: boolean }).__standaloneApp = true;
+
 const mount = () => {
     // الهيكل اللي في index.html بيتشال أول ما التطبيق يرسم نفسه
     const boot = document.getElementById('boot');
