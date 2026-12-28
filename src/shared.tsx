@@ -2041,6 +2041,13 @@ export const customerParts = (row: Record<string, unknown> | undefined) => {
     return { phone: phonePart.replace(/[^\d+]/g, ''), address, rep };
 };
 
+// صف العميل في مجموعة العملاء: الاسم والنوع، والتليفون والمنطقة والمندوب
+export const customerProps = (c: { name: string; type: string; phone: string; area: string; rep: string }) => ({
+    title: c.name,
+    badge: c.type === 'wholesale' ? 'جملة' : 'قطاعي',
+    detail: [c.phone, c.area, c.rep ? `مندوب: ${c.rep}` : ''].filter(Boolean).join(' · '),
+});
+
 export const stockQty = (row: Record<string, unknown> | undefined) => {
     const match = /المتاح\s*(-?[\d.]+)/.exec(String(row?.detail ?? ''));
     return match ? Number(match[1]) : 0;

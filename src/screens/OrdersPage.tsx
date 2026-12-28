@@ -1,8 +1,25 @@
 import React, { useState } from 'react';
 
-import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, canSaveToFile, customerParts, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
+import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, canSaveToFile, customerParts, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
 
 import type { DraftLine, Item, SavedInvoice } from '../shared';
+
+// عميل جديد اتكتب بالإيد في الفاتورة: بيتحفظ في العملاء بنفس بيانات الفاتورة (اسم، تليفون، عنوان، مندوب).
+// لو فيه عميل بنفس الاسم، مابنعملش نسخة تانية — بنستخدم الموجود، والرسالة بتقول اللي حصل.
+export const saveTypedCustomer = (invoice: SavedInvoice, customers: Item[], kind: string) => {
+    const name = String(invoice.customer || '').trim();
+    if (!name || norm(name) === norm('بدون اسم عميل')) return '';
+    const existing = customers.find((row) => norm(String(row.title ?? '')) === norm(name));
+    if (existing) return ` العميل ${name} مسجل في العملاء بالفعل، فالفواتير بتتجمع على نفس الاسم.`;
+    const edits = invoiceEditsFor('customers');
+    if (!edits) return ` والعميل ${name} ما اتسجلش في العملاء — سجله من شاشة العملاء.`;
+    try {
+        edits.add(customerProps({ name, type: kind === 'wholesale' ? 'wholesale' : 'retail', phone: String(invoice.phone || ''), area: String(invoice.address || ''), rep: String(invoice.rep || '') }));
+        return ` واتسجل عميل جديد في العملاء باسم ${name}.`;
+    } catch (error) {
+        return ` والعميل ${name} ما اتسجلش في العملاء — سجله من شاشة العملاء.`;
+    }
+};
 
 export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; onKindChange: (kind: string) => void; onSaved: (invoice: SavedInvoice) => void }) {
     const [customer, setCustomer] = useState('');
@@ -225,7 +242,9 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
             orderText = ' والطلب ما اتسجلش';
         }
         rememberInvoice(invoice);
-        setNote(`اتحفظت الفاتورة ${invoice.number} في القايمة تحت${orderText}.${stockNotes.length ? ` المخزون: ${stockNotes.join(' · ')}.` : ''}`);
+        // اسم عميل اتكتب بالإيد في الفاتورة: بيتسجل في العملاء كمان، ولو الاسم موجود بالفعل بنستخدمه زي ما هو
+        const customerNote = saveTypedCustomer(invoice, customers, kind);
+        setNote(`اتحفظت الفاتورة ${invoice.number} في القايمة تحت${orderText}.${stockNotes.length ? ` المخزون: ${stockNotes.join(' · ')}.` : ''}${customerNote}`);
         setCustomer('');
         setPhone('');
         setAddress('');
@@ -498,9 +517,11 @@ export function SavedInvoices({ onOpen, extra }: { onOpen: (invoice: SavedInvoic
     const storedNumbers = stored.map((inv) => inv.number);
     const invoices = [...extra.filter((inv) => storedNumbers.indexOf(inv.number) === -1), ...stored].filter((inv) => !inv.quick);
     const q = norm(query);
-    const shown = q
+    // الأحدث فوق: تاريخ الفاتورة تنازلي، ورقم الفاتورة تنازلي لو نفس اليوم — نفس ترتيب شاشة المبيعات
+    const shown = (q
         ? invoices.filter((inv) => norm([inv.number, inv.customer, inv.date, kindShort(inv.kind), inv.net, inv.rep].join(' ')).indexOf(q) !== -1)
-        : invoices;
+        : invoices
+    ).slice().sort(SALES_ORDER);
 
     return (
         <SectionCard

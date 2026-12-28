@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 
 import { NavLink } from 'react-router-dom';
 
-import { AR_MONTHS, DELETED_CHARGES, DELETED_PAYMENTS, EmptyHint, Icon, SESSION_CHARGES, SESSION_INVOICES, SESSION_PAYMENTS, SearchPanel, SectionCard, allCharges, allInvoices, allPayments, asText, balanceFor, chargesTotalFor, customerParts, dueLabel, invRef, invoiceEditsFor, matchItem, money, norm, parseInvoice, todayParts, useLiveItems } from '../shared';
+import { AR_MONTHS, DELETED_CHARGES, DELETED_PAYMENTS, EmptyHint, Icon, SESSION_CHARGES, SESSION_INVOICES, SESSION_PAYMENTS, SALES_ORDER, SearchPanel, SectionCard, allCharges, allInvoices, allPayments, asText, balanceFor, chargesTotalFor, customerParts, customerProps, dueLabel, invRef, invoiceEditsFor, matchItem, money, norm, parseInvoice, todayParts, useLiveItems } from '../shared';
 
 import type { Charge, Item, Payment } from '../shared';
 
@@ -72,11 +72,7 @@ export function CustomerForm({ initial, reps, onSave, onCancel }: {
 
 export type CustomerRow = { id: string; name: string; type: 'wholesale' | 'retail'; phone: string; area: string; rep: string };
 
-export const customerProps = (c: { name: string; type: string; phone: string; area: string; rep: string }) => ({
-    title: c.name,
-    badge: c.type === 'wholesale' ? 'جملة' : 'قطاعي',
-    detail: [c.phone, c.area, c.rep ? `مندوب: ${c.rep}` : ''].filter(Boolean).join(' · '),
-});
+export { customerProps };
 
 export const parseCustomerRow = (item: Item): CustomerRow => {
     const parts = customerParts(item);
@@ -129,7 +125,7 @@ export function CustomersPage() {
     const storedNumbers = stored.map((inv) => inv.number);
     const allInvoices = [...SESSION_INVOICES.filter((inv) => storedNumbers.indexOf(inv.number) === -1), ...stored].filter((inv) => !inv.quick);
     const statsFor = (row: CustomerRow) => {
-        const mine = allInvoices.filter((inv) => norm(inv.customer) === norm(row.name));
+        const mine = allInvoices.filter((inv) => norm(inv.customer) === norm(row.name)).slice().sort(SALES_ORDER);
         const total = mine.reduce((sum, inv) => sum + (inv.net || 0), 0);
         const bal = balanceFor(allInvoices, allPayments(payItems), row.name);
         const owed = bal.balance;
