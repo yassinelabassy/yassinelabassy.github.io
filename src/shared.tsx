@@ -1182,6 +1182,9 @@ export type SavedInvoice = {
     returnDiscount?: number;
     additions?: number;
     prevBalance?: number;
+    // المستحقات والمرتجعات اللي دخلت في رصيد الفاتورة دي، عشان ماتتحسبش مرتين
+    carriedCharges?: string[];
+    carriedReturns?: string[];
     quick?: boolean;
     saleId?: string;
 };
@@ -1384,6 +1387,8 @@ export const parseInvoice = (item: Item, index: number): SavedInvoice => {
         returnDiscount: payload.returnDiscount ?? 0,
         additions: payload.additions ?? 0,
         prevBalance: payload.prevBalance ?? 0,
+        carriedCharges: Array.isArray(payload.carriedCharges) ? payload.carriedCharges.map(String) : [],
+        carriedReturns: Array.isArray(payload.carriedReturns) ? payload.carriedReturns.map(String) : [],
         quick: payload.quick === true,
         saleId: payload.saleId ?? '',
     };
@@ -1498,6 +1503,38 @@ export const chargesTotalFor = (charges: Charge[], customer: string) =>
     charges.filter((x) => norm(x.customer) === norm(customer)).reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
 
 export const invRef = (inv: SavedInvoice) => String(inv.number || inv.id);
+
+// المستحقات والمرتجعات اللي اتغطّت جوه فاتورة: بطلت تتحسب لوحدها عشان ماتتعدّش مرتين
+export const carriedByInvoices = (invoices: SavedInvoice[]) => {
+    const charges = new Set<string>();
+    const returns = new Set<string>();
+    for (const inv of invoices) {
+        for (const id of inv.carriedCharges || []) charges.add(String(id));
+        for (const id of inv.carriedReturns || []) returns.add(String(id));
+    }
+    return { charges, returns };
+};
+
+export type CustomerBalance = { total: number; invoice: number; charges: number; credit: number; chargesPaid: number; last: SavedInvoice | undefined; openCharges: Charge[]; openReturns: Item[] };
+
+// إجمالي اللي على العميل دلوقتي: رصيد آخر فاتورة + المستحقات اللي لسه مش على فاتورة − المرتجع − السداد اللي من غير فاتورة.
+// الرقم ده هو اللي بيتعرض في شاشة العملاء، وهو نفسه اللي بينزل «رصيد سابق» في الفاتورة الجديدة.
+export const customerBalance = (invoices: SavedInvoice[], payments: Payment[], charges: Charge[], returns: Item[], customer: string): CustomerBalance => {
+    const bal = balanceFor(invoices, payments, customer);
+    const carried = carriedByInvoices(invoices);
+    const openCharges = charges.filter((row) => norm(row.customer) === norm(customer) && !carried.charges.has(String(row.id)));
+    const openReturns = (returns || []).filter((row) => {
+        const name = String((row as Item).customer ?? (row as Item).title ?? '');
+        return norm(name) === norm(customer) && !carried.returns.has(String((row as Item).id ?? ''));
+    });
+    const chargesTotal = openCharges.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+    const credit = openReturns.reduce((sum, row) => sum + (Number((row as Item).amount ?? (row as Item).price ?? 0) || 0), 0);
+    const chargesPaid = payments
+        .filter((x) => norm(x.customer) === norm(customer) && !x.supplier && !String(x.after || '').trim())
+        .reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+    const total = Math.max(0, Math.round((bal.balance - credit + chargesTotal - chargesPaid) * 100) / 100);
+    return { total, invoice: bal.balance, charges: chargesTotal, credit, chargesPaid, last: bal.last, openCharges, openReturns };
+};
 
 export const balanceFor = (invoices: SavedInvoice[], payments: Payment[], customer: string) => {
     const last = lastInvoiceFor(invoices, customer);

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, canSaveToFile, customerParts, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
+import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, allCharges, canSaveToFile, customerBalance, customerParts, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
 
 import type { DraftLine, Item, SavedInvoice } from '../shared';
 
@@ -45,6 +45,8 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
     const payLive = useLiveItems('payments');
     const stockRows = useLiveItems('stock');
     const orderRows = useLiveItems('orders');
+    const chargeItems = useLiveItems('charges');
+    const returnItems = useLiveItems('returns');
 
     const change = (id: number, patch: Partial<DraftLine>) =>
         setLines((current) => current.map((line) => (line.id === id ? { ...line, ...patch } : line)));
@@ -104,8 +106,11 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
     const extraDiscount = Math.min(discountCap, Math.max(0, Math.round(returnDiscount * 100) / 100));
     const discountValue = Math.round((lineDiscountTotal + extraDiscount) * 100) / 100;
     const net = Math.round((subtotal - discountValue + additionsValue) * 100) / 100;
-    const prevLast = lastInvoiceFor(allInvoices(saved), customer.trim());
-    const prevBalance = balanceFor(allInvoices(saved), allPayments(payLive), customer.trim()).balance;
+    // الرصيد السابق = كل اللي على العميل دلوقتي (رصيد آخر فاتورة + مستحقات لسه مش على فاتورة − مرتجع − سداد حر)
+    // نفس الرقم اللي شاشة العملاء بتعرضه، عشان مايبقاش فيه رقمين لنفس العميل
+    const balanceInfo = customerBalance(allInvoices(saved), allPayments(payLive), allCharges(chargeItems), returnItems, customer.trim());
+    const prevLast = balanceInfo.last;
+    const prevBalance = balanceInfo.total;
     const netWithPrev = net + prevBalance;
     const paidValue = Math.min(netWithPrev, Math.max(0, Number(paid) || 0));
     const due = Math.max(0, net - paidValue);
@@ -192,6 +197,8 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
             due: grandDue,
             additions: additionsValue,
             prevBalance,
+            carriedCharges: balanceInfo.openCharges.map((row) => String(row.id)),
+            carriedReturns: balanceInfo.openReturns.map((row) => String((row as Item).id ?? '')).filter(Boolean),
         };
         const props: Item = {
             title: `${invoice.number} — ${invoice.customer}`,
@@ -289,7 +296,7 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
             {customer.trim() !== '' && (
                 <div className={`ds-prev${prevBalance > 0 ? ' is-due' : ''}`}>
                     <span className="ds-prev-label">الرصيد السابق</span>
-                    <span className="ds-prev-src">{prevLast ? `من ${prevLast.number}` : 'أول فاتورة للعميل'}</span>
+                    <span className="ds-prev-src">{balanceInfo.charges > 0 ? `منهم ${money(balanceInfo.charges)} ج.م مستحقات` : prevLast ? `من ${prevLast.number}` : 'أول فاتورة للعميل'}</span>
                     <b className="ds-prev-amt" dir="ltr">{`${money(prevBalance)} ج.م`}</b>
                 </div>
             )}

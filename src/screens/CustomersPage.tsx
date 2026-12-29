@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 
 import { NavLink } from 'react-router-dom';
 
-import { AR_MONTHS, DELETED_CHARGES, DELETED_PAYMENTS, EmptyHint, Icon, SESSION_CHARGES, SESSION_INVOICES, SESSION_PAYMENTS, SALES_ORDER, SearchPanel, SectionCard, allCharges, allInvoices, allPayments, asText, balanceFor, chargesTotalFor, customerParts, customerProps, dueLabel, invRef, invoiceEditsFor, matchItem, money, norm, parseInvoice, todayParts, useLiveItems } from '../shared';
+import { AR_MONTHS, DELETED_CHARGES, DELETED_PAYMENTS, EmptyHint, Icon, SESSION_CHARGES, SESSION_INVOICES, SESSION_PAYMENTS, SALES_ORDER, SearchPanel, SectionCard, allCharges, allInvoices, allPayments, asText, balanceFor, chargesTotalFor, customerBalance, customerParts, customerProps, dueLabel, invRef, invoiceEditsFor, matchItem, money, norm, parseInvoice, todayParts, useLiveItems } from '../shared';
 
 import type { Charge, Item, Payment } from '../shared';
 
@@ -135,12 +135,13 @@ export function CustomersPage() {
             .filter((entry) => norm(String(entry.item.customer ?? entry.item.title ?? '')) === norm(row.name))
             .reduce((sum, entry) => sum + (Number(entry.item.amount ?? entry.item.price ?? 0) || 0), 0);
         // المبالغ المضافة بتزيد «عليه»، والسداد اللي من غير فاتورة بيقلّلها
+        // ونفس الحساب بالظبط بيستخدمه رصيد الفاتورة الجديدة (customerBalance)
         const myCharges = charges.filter((x) => norm(x.customer) === norm(row.name));
         const chargeTotal = chargesTotalFor(charges, row.name);
         const chargePaid = allPayments(payItems)
             .filter((x) => norm(x.customer) === norm(row.name) && !x.supplier && !String(x.after || '').trim())
             .reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
-        const owedWithCharges = Math.max(0, Math.round((owed - credit + chargeTotal - chargePaid) * 100) / 100);
+        const owedWithCharges = customerBalance(allInvoices, allPayments(payItems), charges, returnItems, row.name).total;
         return { count: mine.length, total, owed: owedWithCharges, credit, mine, myCharges, chargeTotal, chargePaid, last: dated.length > 0 ? dated[0].dateText : '' };
     };
 
