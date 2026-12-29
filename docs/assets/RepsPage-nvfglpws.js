@@ -1,1 +1,0 @@
-import{j as e,L as t}from"./index-DZsP_iui.js";function i(){return e.jsx(t,{title:"المناديب",chipWord:"مندوب",lead:"الاسم، ومنطقته، ونسبة عمولته.",collection:"reps",label:"ابحث في المناديب",placeholder:"اسم المندوب أو منطقته",emptyText:"لسه مفيش مناديب. من زرار الإضافة تضيف مندوب، ومنطقته، ونسبة عمولته."})}export{i as RepsPage,i as default};

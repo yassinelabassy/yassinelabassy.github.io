@@ -20,7 +20,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 
 
-import { CAT_SEP, CAT_TREE, EmptyHint, GlobalSearch, Icon, Kpi, NAV, PianoTag, ProductForm, ProductRows, ScreenBack, SearchPanel, SectionCard, TopNav, allInvoices, allPayments, buildStockIndex, detailWithSection, invoiceEditsFor, logRowStored, markProductDeleted, markProductsDeleted, markProductsHidden, matchItem, money, norm, num, openSupplierFromSection, owedOf, outstandingOf, parseProduct, parseSupplierRow, productAvailable, purchaseInvoices, removeStockRows, saveAvailability, setAppIcons, stockDetailWith, stockDetailWithMin, stockQty, stockPiecesFor, stockRowFor, supplierLedger, supplierLinkTo, supplierPayments, useBridgeOwner, useLiveItems } from './shared';
+import { CAT_SEP, CAT_TREE, EmptyHint, GlobalSearch, Icon, Kpi, NAV, PianoTag, ProductForm, ProductRows, ScreenBack, SearchPanel, SectionCard, TopNav, allCharges, allInvoices, allPayments, buildStockIndex, detailWithSection, invoiceEditsFor, logRowStored, markProductDeleted, markProductsDeleted, markProductsHidden, matchItem, money, norm, num, openSupplierFromSection, owedOf, outstandingOf, parseProduct, parseSupplierRow, productAvailable, purchaseInvoices, removeStockRows, saveAvailability, setAppIcons, stockDetailWith, stockDetailWithMin, stockQty, stockPiecesFor, stockRowFor, supplierLedger, supplierLinkTo, supplierPayments, totalOutstanding, useBridgeOwner, useLiveItems } from './shared';
 import { SyncScreen } from './SyncScreen';
 import { getStatus, snapshotLocal, startSync, subscribeSync, syncNow } from './sync';
 
@@ -62,6 +62,9 @@ export function Dashboard() {
     const invoices = useLiveItems('invoices');
 
     const payLive = useLiveItems('payments');
+    const chargeLive = useLiveItems('charges');
+    const returnLive = useLiveItems('returns');
+    const customerLive = useLiveItems('customers');
     const stockRows = useLiveItems('stock');
     const purchaseRows = useLiveItems('purchases');
     // عدد الأصناف اللي كميتها أكبر من صفر، وقيمة المخزون بسعريه
@@ -101,7 +104,8 @@ export function Dashboard() {
         + allPayments(payLive)
             .filter((pay) => pay.direction !== 'purchase')
             .reduce((sum, pay) => sum + (Number(pay.amount) || 0), 0);
-    const outstanding = outstandingOf(allInvoices(invoices), allPayments(payLive));
+    // «فلوس لسه ما اتحصلتش» = مجموع رصيد كل عميل بنفس حساب شاشة الفاتورة وشاشة العملاء (مع المستحقات)
+    const outstanding = totalOutstanding(allInvoices(invoices), allPayments(payLive), allCharges(chargeLive), returnLive, customerLive);
     // إجمالي المستحق للموردين: المتبقي على فواتير الشراء بعد اللي اتدفع، لكل مورد لوحده
     const supplierDocs = purchaseInvoices(purchaseRows);
     const supplierPays = supplierPayments(payLive);

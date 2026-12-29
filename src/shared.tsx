@@ -1396,6 +1396,27 @@ export const parseInvoice = (item: Item, index: number): SavedInvoice => {
 
 export const invStamp = (inv: SavedInvoice) => `${String(inv.date ?? '')}|${String(inv.number ?? '')}`;
 
+// كل أسماء العملاء اللي ليهم أي حاجة: قايمة العملاء + أي اسم على فاتورة أو مستحق أو مرتجع
+export const customerNamesOf = (invoices: SavedInvoice[], charges: Charge[], returns: Item[], customers: Item[]) => {
+    const names = new Map<string, string>();
+    const add = (value: unknown) => {
+        const name = String(value ?? '').trim();
+        if (!name) return;
+        const key = norm(name);
+        if (!names.has(key)) names.set(key, name);
+    };
+    customers.forEach((row) => add((row as Item).title));
+    invoices.forEach((inv) => { if (!inv.quick) add(inv.customer); });
+    charges.forEach((row) => add(row.customer));
+    (returns || []).forEach((row) => add((row as Item).customer ?? (row as Item).title));
+    return [...names.values()];
+};
+
+// إجمالي «فلوس لسه ما اتحصلتش»: مجموع اللي على كل عميل بنفس حساب الفاتورة — مش مجموع فواتير
+export const totalOutstanding = (invoices: SavedInvoice[], payments: Payment[], charges: Charge[], returns: Item[], customers: Item[]) =>
+    Math.round(customerNamesOf(invoices, charges, returns, customers)
+        .reduce((sum, name) => sum + customerBalance(invoices, payments, charges, returns, name).total, 0) * 100) / 100;
+
 export const sortedForCustomer = (list: SavedInvoice[], customer: string) => {
     const key = norm(customer);
     return list
