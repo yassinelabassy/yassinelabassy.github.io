@@ -106,6 +106,7 @@ export function CustomersPage() {
     const [patches, setPatches] = useState<Record<string, CustomerRow>>({});
     const [note, setNote] = useState('');
     const returnItems = useLiveItems('returns');
+    const orderItems = useLiveItems('orders');
     const [retOpen, setRetOpen] = useState('');
     const [retAmount, setRetAmount] = useState('');
     // مبالغ مضافة من غير فاتورة
@@ -247,14 +248,55 @@ export function CustomersPage() {
         setNote(`اتضاف "${value.name}" في العملاء.`);
     };
 
+    // تغيير اسم العميل لازم يمشي على كل المستندات اللي مربوطة بيه بالاسم:
+    // الفواتير والمدفوعات والمستحقات والمرتجعات والطلبيات. من غير كده الفواتير تفضل على الاسم القديم
+    // وكارت العميل يبان فاضي (الربط هنا بالاسم، مفيش رقم عميل جوه الفاتورة).
+    const renameEverywhere = (oldName: string, newName: string) => {
+        const key = norm(oldName);
+        let count = 0;
+        const invEdits = invoiceEditsFor('invoices');
+        if (invEdits) {
+            for (const item of invoiceItems) {
+                const parsed = parseInvoice(item, 0);
+                if (norm(parsed.customer) !== key) continue;
+                let data: Item = {};
+                try { data = JSON.parse(String(item.data ?? '{}')) as Item; } catch (error) { data = {}; }
+                try {
+                    invEdits.update(String(item.id), { customer: newName, title: `${parsed.number} — ${newName}`, data: JSON.stringify({ ...data, customer: newName }) });
+                    count += 1;
+                } catch (error) { /* الصف اللي فشل بيفضل زي ما هو */ }
+            }
+        }
+        const groups: [string, Item[]][] = [['payments', payItems], ['charges', chargeItems], ['returns', returnItems], ['orders', orderItems]];
+        for (const [collection, rows] of groups) {
+            const edits = invoiceEditsFor(collection);
+            if (!edits) continue;
+            for (const item of rows) {
+                let data: Item = {};
+                try { data = JSON.parse(String(item.data ?? '{}')) as Item; } catch (error) { continue; }
+                if (norm(String(data.customer ?? '')) !== key) continue;
+                const patch: Item = { data: JSON.stringify({ ...data, customer: newName }) };
+                if ('customer' in item) patch.customer = newName;
+                const title = String(item.title ?? '');
+                if (title.includes(oldName)) patch.title = title.split(oldName).join(newName);
+                const detail = String(item.detail ?? '');
+                if (detail.includes(oldName)) patch.detail = detail.split(oldName).join(newName);
+                try { edits.update(String(item.id), patch); count += 1; } catch (error) { /* same */ }
+            }
+        }
+        return count;
+    };
+
     const saveEdit = (row: CustomerRow, value: { name: string; type: 'wholesale' | 'retail'; phone: string; area: string; rep: string }) => {
         const edits = invoiceEditsFor('customers');
         if (edits && !row.id.startsWith('new-')) {
             try { edits.update(row.id, customerProps(value)); } catch (error) { /* stays on screen */ }
         }
+        // الاسم اتغيّر: بنغيّره في كل حاجة مربوطة بالعميل عشان مايفقدش فواتيره
+        const renamed = norm(value.name) !== norm(row.name) ? renameEverywhere(row.name, value.name) : 0;
         setPatches((prev) => ({ ...prev, [row.id]: { id: row.id, ...value } }));
         setEditingId('');
-        setNote(`اتعدّل "${value.name}".`);
+        setNote(`اتعدّل "${value.name}".${renamed > 0 ? ` واتغيّر الاسم في ${renamed} مستند مرتبط بيه (فواتير/مدفوعات/مستحقات/طلبيات).` : ''}`);
     };
 
     return (
