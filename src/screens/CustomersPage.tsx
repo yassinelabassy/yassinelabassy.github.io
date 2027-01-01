@@ -3,9 +3,9 @@ import React, { useState } from 'react';
 
 import { NavLink } from 'react-router-dom';
 
-import { AR_MONTHS, DELETED_CHARGES, DELETED_PAYMENTS, EmptyHint, Icon, SESSION_CHARGES, SESSION_INVOICES, SESSION_PAYMENTS, SALES_ORDER, SearchPanel, SectionCard, allCharges, allInvoices, allPayments, asText, balanceFor, chargesTotalFor, customerBalance, customerParts, customerProps, dueLabel, invRef, invoiceEditsFor, matchItem, money, norm, parseInvoice, todayParts, useLiveItems } from '../shared';
+import { AR_MONTHS, DELETED_CHARGES, InvoiceSheet, DELETED_PAYMENTS, EmptyHint, Icon, SESSION_CHARGES, SESSION_INVOICES, SESSION_PAYMENTS, SALES_ORDER, SearchPanel, SectionCard, allCharges, allInvoices, allPayments, asText, balanceFor, chargesTotalFor, customerBalance, customerParts, customerProps, dueLabel, isLatestFor, invRef, invoiceEditsFor, matchItem, money, norm, parseInvoice, todayParts, useLiveItems } from '../shared';
 
-import type { Charge, Item, Payment } from '../shared';
+import type { Charge, Item, Payment, SavedInvoice } from '../shared';
 
 export function CustomerForm({ initial, reps, onSave, onCancel }: {
     initial?: CustomerRow;
@@ -94,6 +94,9 @@ export function CustomersPage() {
     const [, bumpPay] = useState(0);
     const [payOpen, setPayOpen] = useState('');
     const [payAmount, setPayAmount] = useState('');
+    // فواتير العميل: بتتفتح من المربع اللي في كارت العميل
+    const [invOpen, setInvOpen] = useState(false);
+    const [openedInv, setOpenedInv] = useState<SavedInvoice | null>(null);
     const [delPay, setDelPay] = useState('');
     const [selId, setSelId] = useState('');
     const [query, setQuery] = useState('');
@@ -287,7 +290,7 @@ export function CustomersPage() {
                 {!sel && shown.length > 0 && (
                     <div className="ds-cust-names">
                         {shown.map((row) => (
-                            <button type="button" className="ds-cust-name-row" key={row.id || row.name} onClick={() => { setSelId(row.id || row.name); setNote(''); setPayOpen(''); setRetOpen(''); setEditingId(''); }}>
+                            <button type="button" className="ds-cust-name-row" key={row.id || row.name} onClick={() => { setSelId(row.id || row.name); setNote(''); setPayOpen(''); setRetOpen(''); setEditingId(''); setInvOpen(false); setOpenedInv(null); }}>
                                 <span>{row.name}</span>
                                 <i aria-hidden="true">‹</i>
                             </button>
@@ -295,7 +298,7 @@ export function CustomersPage() {
                     </div>
                 )}
                 {sel && (
-                    <button type="button" className="ds-cust-back" aria-label="رجوع لقايمة العملاء" onClick={() => { setSelId(''); setNote(''); setPayOpen(''); setRetOpen(''); setEditingId(''); }}>
+                    <button type="button" className="ds-cust-back" aria-label="رجوع لقايمة العملاء" onClick={() => { setSelId(''); setNote(''); setPayOpen(''); setRetOpen(''); setEditingId(''); setInvOpen(false); setOpenedInv(null); }}>
                         <i className="ds-cust-back-arrow" aria-hidden="true">→</i>
                         <span>كل العملاء</span>
                     </button>
@@ -317,7 +320,11 @@ export function CustomersPage() {
                             <div className="ds-cust-stats">
                                 <span className={`ds-cust-stat${stats.owed > 0 ? ' is-owed' : ''}`}><small>عليه</small><b>{money(stats.owed)} ج.م</b></span>
                                 <span className="ds-cust-stat is-credit"><small>مرتجع العميل</small><b>{money(stats.credit)} ج.م</b></span>
-                                <span className="ds-cust-stat"><small>فواتير العميل</small><b>{stats.mine.length} فاتورة</b></span>
+                                <button type="button" className="ds-cust-stat is-link" onClick={() => { setInvOpen(true); setNote(''); }} aria-label={`فواتير ${row.name}`}>
+                                    <i className="ds-cust-stat-arrow" aria-hidden="true">‹</i>
+                                    <small>فواتير العميل</small>
+                                    <b>{stats.mine.length} فاتورة</b>
+                                </button>
                             </div>
                             <div className="ds-cust-orders">
                                 <b className="ds-cust-orders-title">فواتير العميل ({stats.mine.length})</b>
@@ -333,6 +340,56 @@ export function CustomersPage() {
                                     </span>
                                 ))}
                             </div>
+                            {invOpen && (
+                                <div className="ds-sheet-wrap" role="dialog" aria-modal="true" aria-label={`فواتير ${row.name}`}>
+                                    <div className="ds-sheet ds-cinv-sheet">
+                                        <div className="ds-sheet-band">
+                                            <span className="ds-sheet-band-title">
+                                                <b>فواتير {row.name}</b>
+                                                <span>{`${stats.mine.length} فاتورة · عليه دلوقتي ${money(stats.owed)} ج.م`}</span>
+                                            </span>
+                                            <button type="button" className="ds-doc-btn" aria-label="رجوع" title="رجوع" onClick={() => setInvOpen(false)}>→</button>
+                                        </div>
+                                        <div className="ds-cinv-head">
+                                            <span>الإجمالي · المدفوع · الباقي</span>
+                                            <b>{`${money(stats.mine.reduce((sum, inv) => sum + (Number(inv.net) || 0), 0))} ج.م إجمالي`}</b>
+                                        </div>
+                                        {stats.mine.length === 0 && <p className="ds-cust-orders-empty">مفيش فواتير للعميل ده لسه.</p>}
+                                        <div className="ds-cinv-list">
+                                            {stats.mine.map((inv) => {
+                                                const paidOn = Number(inv.paid) || 0;
+                                                const later = allPayments(payItems)
+                                                    .filter((x) => norm(x.customer) === norm(inv.customer) && x.after === invRef(inv))
+                                                    .reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+                                                const paidAll = Math.round((paidOn + later) * 100) / 100;
+                                                // الرصيد الجاري بيتحمل على آخر فاتورة، واللي قبلها بيبان «مرحّل» عليها
+                                                const latest = isLatestFor(inv, allInvoices);
+                                                const left = latest ? Math.max(0, Math.round(((Number(inv.due) || 0) - later) * 100) / 100) : 0;
+                                                return (
+                                                    <button type="button" className="ds-cinv-row" key={inv.id || inv.number} onClick={() => setOpenedInv(inv)}>
+                                                        <span className="ds-cinv-main">
+                                                            <span className="ds-cinv-no" dir="ltr">{inv.number || '—'}</span>
+                                                            <span className="ds-cinv-date">{inv.dateText || inv.date}</span>
+                                                        </span>
+                                                        <span className="ds-cinv-nums">
+                                                            <span className="ds-cinv-num"><small>الإجمالي</small><b dir="ltr">{money(inv.net)}</b></span>
+                                                            <span className="ds-cinv-num"><small>المدفوع</small><b dir="ltr">{money(paidAll)}</b></span>
+                                                            {latest ? (
+                                                                <span className={`ds-cinv-num${left > 0 ? ' is-due' : ''}`}><small>الباقي</small><b dir="ltr">{money(left)}</b></span>
+                                                            ) : (
+                                                                <span className="ds-cinv-num is-carried"><small>الباقي</small><b>مرحّل</b></span>
+                                                            )}
+                                                        </span>
+                                                        <i className="ds-cinv-arrow" aria-hidden="true">‹</i>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                        {stats.mine.length > 0 && <p className="ds-hint">الباقي بيتحمل على آخر فاتورة، واللي قبلها بيبان «مرحّل». المدفوع ممكن يزيد عن إجمالي الفاتورة لو جزء منه اتخصم من رصيد قديم.</p>}
+                                    </div>
+                                </div>
+                            )}
+                            {openedInv && <InvoiceSheet invoice={openedInv} onClose={() => setOpenedInv(null)} />}
                             {(() => {
                                 const mypays = allPayments(payItems).filter((x) => norm(x.customer) === norm(row.name));
                                 return mypays.length > 0 ? (
