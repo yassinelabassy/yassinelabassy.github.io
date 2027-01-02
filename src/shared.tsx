@@ -1084,6 +1084,31 @@ export const logRowStored = (savedId: string, text: string) => {
     return true;
 };
 
+// تعديل «الحد الأدنى» لصنف من جوه الفاتورة: بيقرا صف المخزون لحظتها، وبيغيّر الحد الأدنى بس.
+// المتاح والأسعار مايتلمسوش، والقيمة بتفضل بعد أي حركة مخزون لأن stockDetailWith بيحافظ على الحد الأدنى.
+export const saveMinForProduct = (name: string, code: string, rawValue: string) => {
+    const cleanName = String(name ?? '').trim();
+    const typed = String(rawValue ?? '').trim();
+    if (!cleanName || typed === '') return '';
+    const value = Math.max(0, Math.round(Number(typed.replace(/[^\d.]/g, '')) || 0));
+    let rows: Item[] = [];
+    try { rows = getRows('stock') as Item[]; } catch (error) { rows = []; }
+    const row = rows.find((item) => norm(String(item.title ?? '')) === norm(cleanName));
+    const currentMatch = /الحد الأدنى\s*(\d+)/.exec(String(row?.detail ?? ''));
+    const current = currentMatch ? Number(currentMatch[1]) : null;
+    if (current !== null && current === value) return '';
+    const edits = invoiceEditsFor('stock');
+    if (!edits) return '';
+    const qty = row ? stockQty(row) : 0;
+    try {
+        if (row) edits.update(String(row.id), { detail: stockDetailWithMin(row, code, qty, value) });
+        else edits.add({ title: cleanName, detail: stockDetailWithMin(undefined, code, qty, value) });
+        return cleanName;
+    } catch (error) {
+        return '';
+    }
+};
+
 export const stockDetailWithMin = (row: Record<string, unknown> | undefined, code: string, qty: number, min: number) => {
     const base = stockDetailWith(row, code, qty);
     if (/الحد الأدنى\s*\d+/.test(base)) return base.replace(/الحد الأدنى\s*\d+/, `الحد الأدنى ${min}`);
@@ -1189,7 +1214,7 @@ export const ensureSupplierForSection = (section: string) => {
 export const asText = (value: unknown) =>
     typeof value === 'string' ? value : String((value as { target?: { value?: string } })?.target?.value ?? '');
 
-export type DraftLine = { id: number; name: string; code: string; unit: string; section: string; qty: string; wholesale: string; retail: string; pack: string; qtyMode: 'piece' | 'carton' | 'roll'; rollSize: string; discount: string; note: string };
+export type DraftLine = { id: number; name: string; code: string; unit: string; section: string; qty: string; wholesale: string; retail: string; pack: string; qtyMode: 'piece' | 'carton' | 'roll'; rollSize: string; discount: string; note: string; min?: string };
 
 export type SavedLine = { name: string; code: string; unit: string; section?: string; qty: number; wholesale: number; retail: number; cartons?: number; packSize?: number; discount?: number; note?: string; unitQty?: number; unitSize?: number; unitPrice?: number };
 

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, allCharges, canSaveToFile, customerBalance, customerIdOf, customerParts, ensureSupplierForSection, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
+import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, allCharges, buildStockIndex, canSaveToFile, customerBalance, customerIdOf, customerParts, ensureSupplierForSection, parseProduct, saveMinForProduct, stockDetailWithMin, stockRowFor, stockQty, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
 
 import type { DraftLine, Item, SavedInvoice } from '../shared';
 
@@ -41,7 +41,7 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
     const [note, setNote] = useState('');
     // صنف جديد من جوه الفاتورة: نفس زرار المشتريات، بيفتح استمارة صغيرة ويثبت الصنف على السطر
     const [newOpen, setNewOpen] = useState(false);
-    const [newDraft, setNewDraft] = useState({ name: '', code: '', unit: 'وحدة', section: '', qty: '1', wholesale: '', retail: '', cost: '' });
+    const [newDraft, setNewDraft] = useState({ name: '', code: '', unit: 'وحدة', section: '', qty: '1', wholesale: '', retail: '', cost: '', min: '' });
     const [newNote, setNewNote] = useState('');
     const customers = useLiveItems('customers');
     const products = useLiveItems('products');
@@ -82,7 +82,7 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
     const pickProduct = (id: number, name: string) => {
         const product = products.find((row) => String(row.title ?? '') === name);
         const parts = productParts(product);
-        change(id, { name, code: parts.code, unit: parts.unit, section: parts.section, wholesale: parts.wholesale, retail: parts.retail, pack: parts.pack });
+        change(id, { name, code: parts.code, unit: parts.unit, section: parts.section, wholesale: parts.wholesale, retail: parts.retail, pack: parts.pack, min: minOfProduct(name) });
     };
 
     const pickTopProduct = (name: string) => {
@@ -90,9 +90,18 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
         const parts = productParts(product);
         const target = lines.find((line) => line.id === openLine) || lines[lines.length - 1];
         if (!target) return;
-        change(target.id, { name, code: parts.code, unit: parts.unit, section: parts.section, wholesale: parts.wholesale, retail: parts.retail, pack: parts.pack });
+        change(target.id, { name, code: parts.code, unit: parts.unit, section: parts.section, wholesale: parts.wholesale, retail: parts.retail, pack: parts.pack, min: minOfProduct(name) });
     };
     const topLine = lines.find((line) => line.id === openLine) || lines[lines.length - 1];
+    // الحد الأدنى الحالي للصنف من صف المخزون — بيتعرض في سطر الفاتورة ويتعدل من هنا
+    const minOfProduct = (name: string) => {
+        const product = products.find((row) => norm(String(row.title ?? '')) === norm(name));
+        if (!product) return '';
+        const index = buildStockIndex(products, stockRows);
+        const hit = stockRowFor(index, parseProduct(product));
+        const match = /الحد الأدنى\s*(\d+)/.exec(String(hit?.detail ?? ''));
+        return match ? match[1] : '';
+    };
 
     // «صنف جديد»: بيسجل المنتج في القايمة وبيرجّعه على سطر الفاتورة بسعره حسب نوع العميل
     const saveNewProduct = (mode: 'line' | 'close') => {
@@ -124,9 +133,12 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
             }
             if (section) ensureSupplierForSection(section);
         }
-        change(target.id, { name: cleanName, code, unit, section, wholesale, retail, qty });
+        change(target.id, { name: cleanName, code, unit, section, wholesale, retail, qty, min: newDraft.min.trim() });
+        // لو الصنف الجديد ليه صف مخزون بالفعل، الحد الأدنى بيتحفظ على طول.
+        // ولو مفيش صف لسه، بيفضل على السطر ويتحفظ مع حفظ الفاتورة (عشان مايتعملش صف مخزون مكرر).
+        if (newDraft.min.trim() !== '' && minOfProduct(cleanName) !== '') saveMinForProduct(cleanName, code, newDraft.min);
         setNewNote('');
-        setNewDraft({ name: '', code: '', unit: 'وحدة', section: '', qty: '1', wholesale: '', retail: '', cost: '' });
+        setNewDraft({ name: '', code: '', unit: 'وحدة', section: '', qty: '1', wholesale: '', retail: '', cost: '', min: '' });
         if (mode === 'line') {
             setNote(`اتضاف "${cleanName}" في القايمة وعلى الفاتورة بسعر ${kind === 'wholesale' ? 'الجملة' : 'القطاعي'}.`);
             addLine();
@@ -265,6 +277,10 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
             return;
         }
         const stockNotes = deductStock(invoice.lines, stockRows);
+        // الحد الأدنى اللي اتكتب في سطر الفاتورة بيتحفظ بعد خصم المخزون، عشان مايتكتبش فوقه
+        const minLines = lines.filter((line) => line.name.trim() && String(line.min ?? '').trim() !== '');
+        const minSaved = minLines.map((line) => saveMinForProduct(line.name.trim(), line.code.trim(), String(line.min))).filter(Boolean);
+        if (minSaved.length > 0) stockNotes.push(`الحد الأدنى اتظبط لـ ${minSaved.join('، ')}`);
         let orderText = '';
         try {
             const orderEdits = invoiceEditsFor('orders');
@@ -387,6 +403,11 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
                             <input className="ds-input" inputMode="decimal" value={newDraft.qty} onChange={(event) => setNewDraft({ ...newDraft, qty: event.target.value.replace(/[^\d.]/g, '') })} placeholder="1" />
                         </label>
                     </div>
+                    <label className="ds-field">
+                        <span className="ds-field-label">الحد الأدنى في المخزون (اختياري)</span>
+                        <input className="ds-input" inputMode="numeric" value={newDraft.min} onChange={(event) => setNewDraft({ ...newDraft, min: event.target.value.replace(/[^\d.]/g, '') })} placeholder="5" />
+                        <p className="ds-field-hint">عدد التنبيه في المخزون. المتاح والأسعار مايتغيروش.</p>
+                    </label>
                     <label className="ds-field">
                         <span className="ds-field-label">القسم (اختياري)</span>
                         <input className="ds-input" value={newDraft.section} onChange={(event) => setNewDraft({ ...newDraft, section: event.target.value })} placeholder="اكتب قسم جديد أو سيبها فاضية" />
@@ -557,6 +578,23 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
                             <input className="ds-input" value={line.unit} onChange={(event) => change(line.id, { unit: event.target.value })} placeholder="قطعة" />
                         </label>
                     </div>
+                    {line.name.trim() !== '' && (
+                        <label className="ds-field">
+                            <span className="ds-field-label">الحد الأدنى في المخزون</span>
+                            <input
+                                className="ds-input"
+                                inputMode="numeric"
+                                value={line.min ?? ''}
+                                onChange={(event) => change(line.id, { min: event.target.value.replace(/[^\d.]/g, '') })}
+                                onBlur={() => {
+                                    const saved = saveMinForProduct(line.name.trim(), line.code.trim(), String(line.min ?? ''));
+                                    if (saved) setNote(`الحد الأدنى لـ "${saved}" بقى ${line.min} في المخزون.`);
+                                }}
+                                placeholder={minOfProduct(line.name) || '5'}
+                            />
+                            <p className="ds-field-hint">عدد التنبيه في المخزون. المتاح والأسعار مايتغيروش.</p>
+                        </label>
+                    )}
                         </div>
                     )}
                 </div>
