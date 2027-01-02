@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, allCharges, canSaveToFile, customerBalance, customerIdOf, customerParts, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
+import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, allCharges, canSaveToFile, customerBalance, customerIdOf, customerParts, ensureSupplierForSection, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
 
 import type { DraftLine, Item, SavedInvoice } from '../shared';
 
@@ -39,6 +39,10 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
     const [discountDraft, setDiscountDraft] = useState('');
     const [discountNote, setDiscountNote] = useState('');
     const [note, setNote] = useState('');
+    // صنف جديد من جوه الفاتورة: نفس زرار المشتريات، بيفتح استمارة صغيرة ويثبت الصنف على السطر
+    const [newOpen, setNewOpen] = useState(false);
+    const [newDraft, setNewDraft] = useState({ name: '', code: '', unit: 'وحدة', section: '', qty: '1', wholesale: '', retail: '', cost: '' });
+    const [newNote, setNewNote] = useState('');
     const customers = useLiveItems('customers');
     const products = useLiveItems('products');
     const saved = useLiveItems('invoices');
@@ -89,6 +93,48 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
         change(target.id, { name, code: parts.code, unit: parts.unit, section: parts.section, wholesale: parts.wholesale, retail: parts.retail, pack: parts.pack });
     };
     const topLine = lines.find((line) => line.id === openLine) || lines[lines.length - 1];
+
+    // «صنف جديد»: بيسجل المنتج في القايمة وبيرجّعه على سطر الفاتورة بسعره حسب نوع العميل
+    const saveNewProduct = (mode: 'line' | 'close') => {
+        const cleanName = newDraft.name.trim();
+        if (!cleanName) { setNewNote('اكتب اسم الصنف الأول.'); return; }
+        const target = lines.find((line) => line.id === openLine) || lines[lines.length - 1];
+        if (!target) return;
+        const code = newDraft.code.trim();
+        const unit = newDraft.unit.trim();
+        const section = newDraft.section.trim().replace(/·/g, ' ');
+        const wholesale = newDraft.wholesale.trim().replace(/[^\d.]/g, '');
+        const retail = newDraft.retail.trim().replace(/[^\d.]/g, '');
+        const cost = newDraft.cost.trim().replace(/[^\d.]/g, '');
+        const qty = (newDraft.qty || '1').trim() || '1';
+        if (!(Number(kind === 'wholesale' ? wholesale : retail) > 0)) {
+            setNewNote(kind === 'wholesale' ? 'اكتب سعر الجملة للصنف الجديد.' : 'اكتب سعر القطاعي للصنف الجديد.');
+            return;
+        }
+        const exists = products.some((row) => norm(String(row.title ?? '')) === norm(cleanName));
+        if (!exists) {
+            const edits = invoiceEditsFor('products');
+            if (!edits) { setNewNote('مش قادر أضيف الصنف دلوقتي. جرب تاني.'); return; }
+            const detail = [code, unit, section ? `تصنيف ${section}` : '', wholesale ? `جملة ${wholesale}` : '', cost ? `شراء ${cost}` : ''].filter(Boolean).join(' · ');
+            try {
+                edits.add({ title: cleanName, detail, price: retail });
+            } catch (error) {
+                setNewNote('مش قادر أضيف الصنف. جرب تاني.');
+                return;
+            }
+            if (section) ensureSupplierForSection(section);
+        }
+        change(target.id, { name: cleanName, code, unit, section, wholesale, retail, qty });
+        setNewNote('');
+        setNewDraft({ name: '', code: '', unit: 'وحدة', section: '', qty: '1', wholesale: '', retail: '', cost: '' });
+        if (mode === 'line') {
+            setNote(`اتضاف "${cleanName}" في القايمة وعلى الفاتورة بسعر ${kind === 'wholesale' ? 'الجملة' : 'القطاعي'}.`);
+            addLine();
+        } else {
+            setNote(`اتضاف "${cleanName}" في القايمة وعلى الفاتورة.`);
+            setNewOpen(false);
+        }
+    };
 
     const priceLabel = kind === 'wholesale' ? 'سعر الجملة' : 'سعر القطاعي';
     const priceOf = (line: DraftLine) => Number(kind === 'wholesale' ? line.wholesale : line.retail) || 0;
@@ -293,7 +339,66 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
                     <label className="ds-label" htmlFor="ds-top-product">الصنف</label>
                     <ProductPicker id="ds-top-product" products={products} value={topLine ? topLine.name : ''} onPick={pickTopProduct} emptyLabel="اختار صنف" />
                 </div>
+                <button
+                    type="button"
+                    className={`ds-newprod-btn${newOpen ? ' is-on' : ''}`}
+                    onClick={() => { setNewOpen((v) => !v); setNewNote(''); }}
+                    aria-expanded={newOpen}
+                >
+                    <Icon name="plus" size={16} />
+                    <span>{newOpen ? 'اقفل' : 'صنف جديد'}</span>
+                </button>
             </div>
+            {newOpen && (
+                <div className="ds-more-panel">
+                    <div className="ds-field">
+                        <span className="ds-field-label">اسم الصنف الجديد</span>
+                        <input className="ds-input" value={newDraft.name} onChange={(event) => setNewDraft({ ...newDraft, name: event.target.value })} placeholder="مثال: كشاف ليد 50 وات" />
+                    </div>
+                    <div className="ds-grid-2">
+                        <label className="ds-field">
+                            <span className="ds-field-label">الوحدة</span>
+                            <input className="ds-input" value={newDraft.unit} onChange={(event) => setNewDraft({ ...newDraft, unit: event.target.value })} placeholder="وحدة" />
+                        </label>
+                        <label className="ds-field">
+                            <span className="ds-field-label">الكود (اختياري)</span>
+                            <input className="ds-input" value={newDraft.code} onChange={(event) => setNewDraft({ ...newDraft, code: event.target.value })} placeholder="A-120" />
+                        </label>
+                    </div>
+                    <div className="ds-grid-2">
+                        <label className="ds-field">
+                            <span className="ds-field-label">سعر الجملة</span>
+                            <input className="ds-input" inputMode="decimal" value={newDraft.wholesale} onChange={(event) => setNewDraft({ ...newDraft, wholesale: event.target.value.replace(/[^\d.]/g, '') })} placeholder="0" />
+                            <p className="ds-field-hint">السعر اللي بتبيعه بيه للتاجر.</p>
+                        </label>
+                        <label className="ds-field">
+                            <span className="ds-field-label">سعر القطاعي</span>
+                            <input className="ds-input" inputMode="decimal" value={newDraft.retail} onChange={(event) => setNewDraft({ ...newDraft, retail: event.target.value.replace(/[^\d.]/g, '') })} placeholder="0" />
+                            <p className="ds-field-hint">السعر اللي بتبيعه بيه للزبون في المحل.</p>
+                        </label>
+                    </div>
+                    <div className="ds-grid-2">
+                        <label className="ds-field">
+                            <span className="ds-field-label">سعر الشراء (اختياري)</span>
+                            <input className="ds-input" inputMode="decimal" value={newDraft.cost} onChange={(event) => setNewDraft({ ...newDraft, cost: event.target.value.replace(/[^\d.]/g, '') })} placeholder="0" />
+                        </label>
+                        <label className="ds-field">
+                            <span className="ds-field-label">الكمية</span>
+                            <input className="ds-input" inputMode="decimal" value={newDraft.qty} onChange={(event) => setNewDraft({ ...newDraft, qty: event.target.value.replace(/[^\d.]/g, '') })} placeholder="1" />
+                        </label>
+                    </div>
+                    <label className="ds-field">
+                        <span className="ds-field-label">القسم (اختياري)</span>
+                        <input className="ds-input" value={newDraft.section} onChange={(event) => setNewDraft({ ...newDraft, section: event.target.value })} placeholder="اكتب قسم جديد أو سيبها فاضية" />
+                        <p className="ds-field-hint">لو القسم جديد، بيتعمل له مورد بنفس الاسم في الموردين.</p>
+                    </label>
+                    <div className="ds-save-row is-form-end">
+                        <button type="button" className="ds-save-gold" onClick={() => saveNewProduct('line')}>حفظ الصنف</button>
+                        <button type="button" className="ds-save-gold" onClick={() => saveNewProduct('close')}>حفظ</button>
+                        <span className="ds-save-note">{newNote || '«حفظ الصنف» يثبت الصنف على الفاتورة ويفتح سطر جديد. «حفظ» يثبته ويقفل الاستمارة.'}</span>
+                    </div>
+                </div>
+            )}
 
             {customer.trim() !== '' && (
                 <div className={`ds-prev${prevBalance > 0 ? ' is-due' : ''}`}>
