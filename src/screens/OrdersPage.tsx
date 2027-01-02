@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, allCharges, canSaveToFile, customerBalance, customerParts, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
+import { CustomerPicker, EmptyHint, Icon, InvoiceSheet, LiveListSection, NO_BRIDGE_NOTE, PAYMENTS, SALES_ORDER, ProductPicker, ProductSuggest, SearchPanel, SectionCard, allInvoices, allPayments, asText, balanceFor, allCharges, canSaveToFile, customerBalance, customerIdOf, customerParts, customerProps, deductStock, invoiceEditsFor, kindShort, lastInvoiceFor, lineUnits, money, norm, parseInvoice, pieceLabelOf, productParts, rememberInvoice, stockIssueFor, todayParts, unitLabelOf, unitSizeOf, useLiveItems } from '../shared';
 
 import type { DraftLine, Item, SavedInvoice } from '../shared';
 
@@ -168,6 +168,8 @@ export function InvoiceBuilder({ kind, onKindChange, onSaved }: { kind: string; 
             date,
             dateText,
             customer: customer.trim() || 'بدون اسم عميل',
+            // رقم العميل الثابت: بيخلي الفاتورة تفضل مربوطة بيه لو غيّر اسمه بعدين
+            customerId: customerIdOf(customer.trim()),
             phone: phone.trim(),
             address: address.trim(),
             rep: rep.trim(),

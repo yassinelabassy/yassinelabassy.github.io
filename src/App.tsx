@@ -20,7 +20,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 
 
-import { CAT_SEP, CAT_TREE, EmptyHint, GlobalSearch, Icon, Kpi, NAV, PianoTag, ProductForm, ProductRows, ScreenBack, SearchPanel, SectionCard, TopNav, allCharges, allInvoices, allPayments, buildStockIndex, detailWithSection, invoiceEditsFor, logRowStored, markProductDeleted, markProductsDeleted, markProductsHidden, matchItem, money, norm, num, openSupplierFromSection, owedOf, outstandingOf, parseProduct, parseSupplierRow, productAvailable, purchaseInvoices, removeStockRows, saveAvailability, setAppIcons, stockDetailWith, stockDetailWithMin, stockQty, stockPiecesFor, stockRowFor, supplierLedger, supplierLinkTo, supplierPayments, totalOutstanding, useBridgeOwner, useLiveItems } from './shared';
+import { CAT_SEP, CAT_TREE, EmptyHint, GlobalSearch, Icon, Kpi, NAV, PianoTag, ProductForm, ProductRows, ScreenBack, SearchPanel, SectionCard, TopNav, allCharges, allInvoices, allPayments, buildStockIndex, detailWithSection, ensureSupplierForSection, invoiceEditsFor, logRowStored, markProductDeleted, markProductsDeleted, markProductsHidden, matchItem, money, norm, num, openSupplierFromSection, owedOf, outstandingOf, parseProduct, parseSupplierRow, productAvailable, purchaseInvoices, removeStockRows, saveAvailability, setAppIcons, stockDetailWith, stockDetailWithMin, stockQty, stockPiecesFor, stockRowFor, supplierLedger, supplierLinkTo, supplierPayments, totalOutstanding, useBridgeOwner, useLiveItems } from './shared';
 import { SyncScreen } from './SyncScreen';
 import { getStatus, snapshotLocal, startSync, subscribeSync, syncNow } from './sync';
 
@@ -332,6 +332,8 @@ export function PriceListPage({ manage, embedded, issue }: { manage?: boolean; e
         if (edits) {
             try { edits.add({ title: name, detail: parent }); } catch (error) { /* بيفضل على الشاشة */ }
         }
+        // القسم الجديد بياخد مورد بنفس الاسم على طول
+        ensureSupplierForSection(parent ? parent + CAT_SEP + name : name);
         setAddedCats((prev) => [...prev, { name, parent }]);
         setAddMode(''); setNewCatName(''); setCatNote('');
         setCat(parent ? parent + CAT_SEP + name : name); setOpenAvail(true); setAvailFilter('');

@@ -16,7 +16,7 @@ import icon32 from './photos/app-icon-32.png';
 import icon192 from './photos/app-icon-192.png';
 import icon180 from './photos/app-icon-180.png';
 import { BackupCard } from './backup';
-import { removeRowsByIds } from './store';
+import { getRows, removeRowsByIds, subscribe } from './store';
 import { NavLink, useLocation } from 'react-router-dom';
 
 
@@ -45,6 +45,8 @@ export const deletedProductListeners = new Set<() => void>();
 
 export function useLiveItems(collection: string): Array<Record<string, unknown>> {
     const direct = sdkLiveItems(collection);
+    // الفهرس لازم يكون جاهز قبل أي قراءة لفاتورة أو مستحق، عشان الأسماء تتحل بأرقام العملاء
+    if (collection === 'customers') setCustomerIndex(direct as Item[]);
     const chunks = sdkLiveItems(CATALOG_COLLECTION);
     const [deletedVersion, bumpDeletedVersion] = useState(0);
     useEffect(() => {
@@ -990,10 +992,13 @@ export function ProductForm({ onAdded, cats, initialCat }: { onAdded: (row: Prod
         const cleanCat = category.trim().replace(/·/g, ' ');
         const cleanPack = pack.trim().replace(/[^\d.]/g, '');
         const detail = [head, ws ? `جملة ${ws}` : '', cs ? `شراء ${cs}` : '', cleanCat ? `تصنيف ${cleanCat}` : '', cleanPack && Number(cleanPack) > 0 ? `الكرتونة ${cleanPack}` : ''].filter(Boolean).join(' · ');
+        // قسم جديد؟ بيتعمل له مورد بنفس الاسم قبل ما المنتج يتسجل، عشان الموردين يفضلوا متطابقين مع الأقسام
+        const sectionIsNew = cleanCat ? !isKnownSection(cleanCat) : false;
         const edits = invoiceEditsFor('products');
         if (edits) {
             try { edits.add({ title: cleanName, detail, price: rt }); } catch (error) { /* the row stays on screen */ }
         }
+        if (sectionIsNew) ensureSupplierForSection(cleanCat);
         onAdded({ id: `new-${Date.now()}`, title: cleanName, code: cleanCode, unit: cleanUnit, wholesale: ws, retail: rt, cost: cs, category: cleanCat, pack: cleanPack }, num(qty));
         setProblem('');
         setNote(`اتضاف "${cleanName}" في القايمة.`);
@@ -1151,6 +1156,36 @@ export const parseSupplierRow = (item: Item): SupplierRow => {
     };
 };
 
+// القسم الجديد اللي بيتكتب على منتج، أو اللي بيتضاف من زر «أضف قسم»، لازم يبقى له مورد بنفس الاسم
+// عشان يبان في الموردين من غير ما يكتب الاسم مرتين. القسم القديم مايتلمسش، والمورد الموجود مايتكررش.
+export const isKnownSection = (name: string) => {
+    const key = norm(name);
+    if (!key) return true;
+    if (DEFAULT_CATS.some((entry) => norm(entry) === key)) return true;
+    if (CAT_TREE.some((main) => norm(main.name) === key || main.subs.some((sub) => norm(sub) === key))) return true;
+    try { if (getRows('categories').some((row) => norm(String(row.title ?? '')) === key)) return true; } catch (error) { /* مفيش مخزن */ }
+    try { if (getRows('products').some((row) => norm(parseProduct(row as Item).category) === key)) return true; } catch (error) { /* مفيش مخزن */ }
+    return false;
+};
+
+export const ensureSupplierForSection = (section: string) => {
+    const name = String(section ?? '').trim().replace(/[·›]/g, ' ').replace(/\s+/g, ' ');
+    if (!name) return 'empty';
+    const key = norm(name);
+    let rows: Item[] = [];
+    try { rows = getRows('suppliers') as Item[]; } catch (error) { rows = []; }
+    const exists = rows.map(parseSupplierRow).some((row) => norm(row.name) === key || row.cats.some((cat) => norm(cat) === key));
+    if (exists) return 'exists';
+    const edits = invoiceEditsFor('suppliers');
+    if (!edits) return 'no-api';
+    try {
+        edits.add({ title: name, detail: '', data: JSON.stringify({ phone: '', area: '', notes: '', cats: [name] }) });
+        return 'created';
+    } catch (error) {
+        return 'failed';
+    }
+};
+
 export const asText = (value: unknown) =>
     typeof value === 'string' ? value : String((value as { target?: { value?: string } })?.target?.value ?? '');
 
@@ -1164,6 +1199,8 @@ export type SavedInvoice = {
     date: string;
     dateText: string;
     customer: string;
+    // رقم صف العميل — الربط الحقيقي. الاسم للعرض بس
+    customerId?: string;
     supplier?: string;
     direction?: string;
     phone: string;
@@ -1188,6 +1225,44 @@ export type SavedInvoice = {
     quick?: boolean;
     saleId?: string;
 };
+
+// فهرس العملاء: بيربط المستند بالعميل برقمه (customerId) مش باسمه.
+// الاسم بيتغيّر، والرقم ثابت — فأي مستند معاه رقم عميل بياخد الاسم الحالي وقت القراءة.
+export const customerIndex: { byId: Map<string, string>; byName: Map<string, string> } = { byId: new Map(), byName: new Map() };
+
+export const setCustomerIndex = (rows: Item[]) => {
+    customerIndex.byId.clear();
+    customerIndex.byName.clear();
+    for (const row of rows || []) {
+        const id = String(row?.id ?? '');
+        const name = String(row?.title ?? '').trim();
+        if (!id || !name) continue;
+        customerIndex.byId.set(id, name);
+        const key = norm(name);
+        if (!customerIndex.byName.has(key)) customerIndex.byName.set(key, id);
+    }
+};
+
+// رقم العميل من اسمه — وقت إنشاء مستند جديد
+export const customerIdOf = (name: string) => customerIndex.byName.get(norm(name)) || '';
+
+// الاسم الحالي للمستند: معاه رقم عميل؟ ناخد الاسم من الفهرس. لأ؟ نرجع للاسم المتسجل فيه
+export const resolvedCustomerName = (customer: unknown, customerId: unknown) => {
+    const id = String(customerId ?? '').trim();
+    if (id) {
+        const live = customerIndex.byId.get(id);
+        if (live) return live;
+    }
+    return String(customer ?? '');
+};
+
+export const refreshCustomerIndex = () => {
+    try { setCustomerIndex(getRows('customers') as Item[]); } catch (error) { /* لسه مفيش مخزن */ }
+};
+
+// الفهرس بيتحدّث مع أي تغيير في المخزن، فأي شاشة بتقرا فاتورة أو مستحق بتلاقي الأسماء الحالية
+try { subscribe(refreshCustomerIndex); } catch (error) { /* قبل ما المخزن يجهز */ }
+refreshCustomerIndex();
 
 export const SESSION_INVOICES: SavedInvoice[] = [];
 
@@ -1369,7 +1444,8 @@ export const parseInvoice = (item: Item, index: number): SavedInvoice => {
         number: payload.number ?? (numberMatch ? numberMatch[0] : ''),
         date: payload.date ?? detail.split('·')[0].trim(),
         dateText: payload.dateText ?? detail.split('·')[0].trim(),
-        customer: payload.customer ?? (titleCustomer || 'بدون اسم عميل'),
+        customer: resolvedCustomerName(payload.customer ?? (titleCustomer || 'بدون اسم عميل'), payload.customerId ?? ''),
+        customerId: String(payload.customerId ?? ''),
         supplier: payload.supplier ?? '',
         direction: payload.direction ?? 'sale',
         phone: payload.phone ?? '',
@@ -1463,7 +1539,7 @@ export const owedOf = (list: SavedInvoice[], payments: Payment[] = []) => {
 
 // سداد العميل: بيتخصم من رصيده الجاري، والفاتورة الجاية بتاخد الرصيد بعد الخصم
 
-export type Payment = { id: string; customer: string; amount: number; date: string; dateText: string; after: string; before: number; balanceAfter: number; supplier?: string; direction?: string };
+export type Payment = { id: string; customer: string; customerId?: string; amount: number; date: string; dateText: string; after: string; before: number; balanceAfter: number; supplier?: string; direction?: string };
 
 export const SESSION_PAYMENTS: Payment[] = [];
 
@@ -1474,7 +1550,8 @@ export const parsePayment = (item: Item, index: number): Payment => {
     try { p = JSON.parse(String(item.data ?? '{}')) as Partial<Payment>; } catch (error) { p = {}; }
     return {
         id: String(item.id ?? index),
-        customer: p.customer ?? '',
+        customer: resolvedCustomerName(p.customer ?? '', p.customerId ?? ''),
+        customerId: String(p.customerId ?? ''),
         amount: Number(p.amount ?? item.price) || 0,
         date: p.date ?? '',
         dateText: p.dateText ?? '',
@@ -1494,7 +1571,7 @@ export const allPayments = (items: Item[]) => {
 
 // مبلغ مضاف على العميل من غير فاتورة: بيتحسب في «عليه» وبيتخصم بالسداد، وعدد الفواتير ما بيتأثرش
 
-export type Charge = { id: string; customer: string; amount: number; note: string; date: string; dateText: string };
+export type Charge = { id: string; customer: string; customerId?: string; amount: number; note: string; date: string; dateText: string };
 
 export const SESSION_CHARGES: Charge[] = [];
 
@@ -1506,7 +1583,8 @@ export const parseCharge = (item: Item, index: number): Charge => {
     const detail = String(item.detail ?? '');
     return {
         id: String(item.id ?? index),
-        customer: c.customer ?? String(item.customer ?? item.title ?? ''),
+        customer: resolvedCustomerName(c.customer ?? String(item.customer ?? item.title ?? ''), c.customerId ?? ''),
+        customerId: String(c.customerId ?? ''),
         amount: Number(c.amount ?? item.price) || 0,
         note: c.note ?? (detail.split('·')[1] || '').trim(),
         date: c.date ?? detail.split('·')[0].trim(),

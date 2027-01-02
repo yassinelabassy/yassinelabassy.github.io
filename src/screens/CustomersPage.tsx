@@ -179,7 +179,7 @@ export function CustomersPage() {
         const t = todayStamp();
         const edits = invoiceEditsFor('payments');
         const record = (part: number, after: string, before: number) => {
-            const pay: Payment = { id: `pay-${Date.now()}-${after ? 'inv' : 'chg'}`, customer: row.name, amount: part, date: t.date, dateText: t.dateText, after, before, balanceAfter: Math.round((before - part) * 100) / 100 };
+            const pay: Payment = { id: `pay-${Date.now()}-${after ? 'inv' : 'chg'}`, customer: row.name, customerId: row.id, amount: part, date: t.date, dateText: t.dateText, after, before, balanceAfter: Math.round((before - part) * 100) / 100 };
             if (edits) {
                 try {
                     pay.id = edits.add({ title: `سداد — ${row.name}`, detail: `${t.dateText} · ${money(part)} ج.م`, price: String(part), data: JSON.stringify(pay) }) || pay.id;
@@ -213,7 +213,7 @@ export function CustomersPage() {
         const before = statsFor(row).owed;
         const when = partsFromInput(chDate);
         const noteText = chNote.trim().replace(/·/g, ' ').slice(0, 80);
-        const charge: Charge = { id: `chg-${Date.now()}`, customer: row.name, amount, note: noteText, date: when.date, dateText: when.dateText };
+        const charge: Charge = { id: `chg-${Date.now()}`, customer: row.name, customerId: row.id, amount, note: noteText, date: when.date, dateText: when.dateText };
         try {
             charge.id = edits.add({ title: row.name, customer: row.name, detail: `${when.dateText}${noteText ? ` · ${noteText}` : ''}`, price: String(amount), data: JSON.stringify(charge) }) || charge.id;
         } catch (error) { setNote('مش قادر أسجّل المبلغ دلوقتي. جرب تاني.'); return; }
@@ -248,21 +248,23 @@ export function CustomersPage() {
         setNote(`اتضاف "${value.name}" في العملاء.`);
     };
 
-    // تغيير اسم العميل لازم يمشي على كل المستندات اللي مربوطة بيه بالاسم:
-    // الفواتير والمدفوعات والمستحقات والمرتجعات والطلبيات. من غير كده الفواتير تفضل على الاسم القديم
-    // وكارت العميل يبان فاضي (الربط هنا بالاسم، مفيش رقم عميل جوه الفاتورة).
-    const renameEverywhere = (oldName: string, newName: string) => {
+    // تغيير اسم العميل لازم يمشي على كل المستندات المربوطة بيه:
+    // اللي معاه رقم العميل (customerId) بيلقط الاسم الجديد لوحده من غير ما نكتب فيه حاجة،
+    // واللي لسه بالاسم القديم بنكتب فيه الاسم الجديد ورقم العميل مع بعض.
+    const renameEverywhere = (oldName: string, newName: string, customerId: string) => {
         const key = norm(oldName);
         let count = 0;
         const invEdits = invoiceEditsFor('invoices');
         if (invEdits) {
             for (const item of invoiceItems) {
-                const parsed = parseInvoice(item, 0);
-                if (norm(parsed.customer) !== key) continue;
                 let data: Item = {};
                 try { data = JSON.parse(String(item.data ?? '{}')) as Item; } catch (error) { data = {}; }
+                // معاه رقم العميل؟ الاسم بيتحل وقت القراءة، مفيش داعي نكتب
+                if (customerId && String(data.customerId ?? '') === customerId) continue;
+                const parsed = parseInvoice(item, 0);
+                if (norm(parsed.customer) !== key) continue;
                 try {
-                    invEdits.update(String(item.id), { customer: newName, title: `${parsed.number} — ${newName}`, data: JSON.stringify({ ...data, customer: newName }) });
+                    invEdits.update(String(item.id), { customer: newName, title: `${parsed.number} — ${newName}`, data: JSON.stringify({ ...data, customer: newName, customerId }) });
                     count += 1;
                 } catch (error) { /* الصف اللي فشل بيفضل زي ما هو */ }
             }
@@ -274,8 +276,9 @@ export function CustomersPage() {
             for (const item of rows) {
                 let data: Item = {};
                 try { data = JSON.parse(String(item.data ?? '{}')) as Item; } catch (error) { continue; }
+                if (customerId && String(data.customerId ?? '') === customerId) continue;
                 if (norm(String(data.customer ?? '')) !== key) continue;
-                const patch: Item = { data: JSON.stringify({ ...data, customer: newName }) };
+                const patch: Item = { data: JSON.stringify({ ...data, customer: newName, customerId }) };
                 if ('customer' in item) patch.customer = newName;
                 const title = String(item.title ?? '');
                 if (title.includes(oldName)) patch.title = title.split(oldName).join(newName);
@@ -293,7 +296,7 @@ export function CustomersPage() {
             try { edits.update(row.id, customerProps(value)); } catch (error) { /* stays on screen */ }
         }
         // الاسم اتغيّر: بنغيّره في كل حاجة مربوطة بالعميل عشان مايفقدش فواتيره
-        const renamed = norm(value.name) !== norm(row.name) ? renameEverywhere(row.name, value.name) : 0;
+        const renamed = norm(value.name) !== norm(row.name) ? renameEverywhere(row.name, value.name, row.id) : 0;
         setPatches((prev) => ({ ...prev, [row.id]: { id: row.id, ...value } }));
         setEditingId('');
         setNote(`اتعدّل "${value.name}".${renamed > 0 ? ` واتغيّر الاسم في ${renamed} مستند مرتبط بيه (فواتير/مدفوعات/مستحقات/طلبيات).` : ''}`);
